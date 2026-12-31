@@ -9,6 +9,9 @@ import httpx
 from app.schemas import RiskRuleCreate, RiskRuleResponse, IncidentResponse
 from app.ai_analyzer import generate_incident_summary
 from fastapi.middleware.cors import CORSMiddleware
+from uuid import UUID
+from app.market_service import get_market_overview
+from app.schemas import IncidentStatusUpdate
 
 app = FastAPI(title="Market Risk & Incident Telemetry API")
 
@@ -180,3 +183,49 @@ def list_incidents():
     finally:
         if conn:
             conn.close()
+
+@app.get("/market/overview")
+def market_overview():
+    return get_market_overview()
+
+
+@app.patch("/incidents/{incident_id}")
+def update_incident_status(incident_id: UUID, payload: IncidentStatusUpdate):
+    new_status = payload.status.upper()
+    if new_status not in ("OPEN", "ACKNOWLEDGED", "RESOLVED"):
+        raise HTTPException(
+            status_code=400,
+            detail="Status must be OPEN, ACKNOWLEDGED, or RESOLVED",
+        )
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE incidents
+                SET status = %s
+                WHERE id = %s
+                RETURNING id, rule_id, symbol, trigger_price, severity, status,
+                          detection_latency_ms, ai_summary, analysis_source, created_at;
+                """,
+                (new_status, str(incident_id)),
+            )
+            updated = cur.fetchone()
+            conn.commit()
+    if not updated:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return updated
+
+
+@app.delete("/alerts/rules/{rule_id}")
+def delete_risk_rule(rule_id: UUID):
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM risk_rules WHERE id = %s RETURNING id;",
+                (str(rule_id),),
+            )
+            deleted = cur.fetchone()
+            conn.commit()
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    return {"deleted": True, "id": str(rule_id)}

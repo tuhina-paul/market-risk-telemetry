@@ -25,3 +25,5 @@ class IncidentResponse(BaseModel):
     ai_summary: str | None = None
     analysis_source: str = "FALLBACK"
     created_at: datetime
+class IncidentStatusUpdate(BaseModel):
+    status: str  # 'OPEN', 'ACKNOWLEDGED', or 'RESOLVED'
